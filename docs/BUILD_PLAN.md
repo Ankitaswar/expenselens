@@ -2,7 +2,7 @@
 
 Dec 6, 2026 · Ankit Aswar
 
-> Snapshot of the live build plan, exported on 6 Dec 2026. The live doc is the source of truth: https://claude.ai/artifact/AmuDMSQmmZ666pSG9uUGr2. This copy is refreshed at the end of each phase.
+> Snapshot of the live build plan, refreshed at the end of each phase (last: Phase 1, 6 Dec 2026). The live doc is the source of truth: https://claude.ai/artifact/AmuDMSQmmZ666pSG9uUGr2.
 
 ## Overview
 
@@ -44,7 +44,7 @@ Every choice is the industry-standard option, so each one is easy to justify in 
 | LLM (demo) | Claude or OpenAI via config | Better accuracy; switching is a properties change, not a code change |
 | Database | PostgreSQL 16 + pgvector | One database for relational data and vector search |
 | Migrations | Flyway | Versioned, reviewable schema changes |
-| Security | Spring Security + JWT | Stateless auth, standard interview topic |
+| Security | Spring Security + JWT, then Keycloak | Stateless auth, standard interview topic |
 | Cache / rate limit | Redis + Bucket4j | Cache AI answers; cap LLM calls per user |
 | Build | Maven | Most common in Java teams |
 | Tests | JUnit 5, Mockito, Testcontainers | Real Postgres in tests, LLM mocked |
@@ -184,7 +184,7 @@ The build runs in 10 phases, numbered 0 to 9. Each one ends with something that 
 
 **Phase 0 — Setup**
 
-- [ ] Install JDK 21, Maven, Docker, Node 20; create the repo and `.gitignore`
+- [x] Install JDK 21, Maven, Docker, Node 20; create the repo and `.gitignore`
 - [x] Generate the Spring Boot project (Web, JPA, Validation, Security, Flyway, PostgreSQL)
 - [x] `docker-compose.yml` with Postgres + pgvector and Redis; app starts and connects
 
@@ -192,10 +192,10 @@ The build runs in 10 phases, numbered 0 to 9. Each one ends with something that 
 
 **Phase 1 — Core expense CRUD (no AI yet)**
 
-- [ ] Flyway `V1__init.sql`: users, categories, expenses
-- [ ] `Expense` entity, `ExpenseRepository`, `ExpenseService`, `ExpenseController`
-- [ ] Request/response records, Bean Validation, `GlobalExceptionHandler`
-- [ ] Monthly summary query (sum by category)
+- [x] Flyway `V1__init.sql`: users, categories, expenses
+- [x] `Expense` entity, `ExpenseRepository`, `ExpenseService`, `ExpenseController`
+- [x] Request/response records, Bean Validation, `GlobalExceptionHandler`
+- [x] Monthly summary query (sum by category)
 
 * Learn: JPA mapping, DTO vs entity, `BigDecimal`, layered design
 
@@ -205,6 +205,14 @@ The build runs in 10 phases, numbered 0 to 9. Each one ends with something that 
 - [ ] Every query scoped to the logged-in user
 
 * Learn: filter chain, stateless auth, why JWT
+
+**Phase 2b — Keycloak (OAuth2 / OpenID Connect)**
+
+- [ ] Add a Keycloak container to `docker-compose.yml`; create the `expenselens` realm, client and a test user
+- [ ] Make the backend an OAuth2 resource server (`spring-boot-starter-oauth2-resource-server`) that checks Keycloak tokens
+- [ ] Remove the hand-built login; `users` keeps only the Keycloak user id, no password
+
+* Learn: OAuth2 vs OIDC, identity provider vs resource server, roles in tokens. Resume line: "built JWT auth from scratch, then migrated to Keycloak"
 
 **Phase 3 — First LLM call**
 
@@ -260,13 +268,14 @@ The build runs in 10 phases, numbered 0 to 9. Each one ends with something that 
 
 ## Step-by-step guide
 
-Phase 0 is done: the backend builds, starts in about 2 seconds, connects to Postgres, and `/actuator/health` returns `UP`. Every command below was run on this project on 6 Dec 2026. Each step says what to run, what you should see, and why it matters. A new step is added each time a phase is built.
+Phases 0 and 1 are done: the backend builds, starts in about 2 seconds, connects to Postgres, and `/actuator/health` returns `UP`. Every command below was run on this project on 6 Dec 2026. Each step says what to run, what you should see, and why it matters. A new step is added each time a phase is built.
 
 | Phase | Status | What works at the end |
 | --- | --- | --- |
 | 0 — Setup | Done; push to GitHub pending | App starts and connects to Postgres + Redis |
-| 1 — Core expense CRUD | Next | Add, list, edit and delete expenses through the REST API |
-| 2–9 | Not started | See Build phases above |
+| 1 — Core expense CRUD | Done; 11 tests pass | Add, list, edit and delete expenses; categories; monthly summary |
+| 2 — JWT authentication | Next | Register, log in, every endpoint needs a token |
+| 2b–9 | Not started | See Build phases above |
 
 **Tool versions on this machine:** Java 21.0.7, Maven 3.10.2, Docker 28.3.0, Node 25.9.0, Ollama 0.40.21, Spring Boot 4.2.0, Postgres 16.16, pgvector 0.8.7.
 
@@ -304,6 +313,10 @@ ollama --version   # 0.40.21
 **Why it matters:** `mvn -v` also prints which Java Maven uses. If it shows a version other than 21, set `JAVA_HOME` to the JDK 21 folder; otherwise the build fails with "release version 21 not supported".
 
 The plan said Node 20; Node 25 is installed and works for Vite and React.
+
+**Ollama** runs AI models on your own Mac, free and offline, as a local server at `http://localhost:11434`. Spring AI talks to it; switching to Claude or OpenAI later is a config change. Models are downloaded in Phase 3 (`ollama pull <chat model>`, `ollama pull nomic-embed-text`).
+
+**Postgres is not installed on the Mac.** It runs inside Docker (Step 6), with pgvector included in the image.
 
 ### Step 2 — Create the project folder, .gitignore and Git repo
 
@@ -682,6 +695,536 @@ Two log lines look alarming but are expected now:
 | `release version 21 not supported` | Maven uses an older JDK | Point `JAVA_HOME` at JDK 21 |
 
 **Phase 0 is complete when** all five checks pass and the code is committed (Step 2's `git init`). Next is Phase 1: the first Flyway migration, the `Expense` entity and the CRUD endpoints.
+
+### Phase 1 overview — Core expense CRUD
+
+Phase 1 delivered a working REST API: create, read, update and delete expenses, list categories, and a monthly total per category. 11 automated tests pass against a real Postgres. There is no login yet; every request acts as a demo user until Phase 2.
+
+| Endpoint | What it does | Success code |
+| --- | --- | --- |
+| `GET /api/v1/categories` | The 10 default categories | 200 |
+| `POST /api/v1/expenses` | Create an expense | 201 + `Location` header |
+| `GET /api/v1/expenses?month=2026-11&page=0&size=20` | List, newest first, optional month filter | 200 |
+| `GET /api/v1/expenses/{id}` | One expense | 200 |
+| `PUT /api/v1/expenses/{id}` | Replace every field of an expense | 200 |
+| `DELETE /api/v1/expenses/{id}` | Delete | 204 |
+| `GET /api/v1/expenses/summary?month=2026-11` | Total and count per category | 200 |
+
+Files added, grouped by feature:
+
+```text
+backend/src/main/
+├── resources/db/migration/
+│   ├── V1__init.sql              # tables: users, categories, expenses
+│   └── V2__seed_defaults.sql     # 10 default categories + demo user (id 1)
+└── java/com/expenselens/
+    ├── common/                   # shared by every feature
+    │   ├── CurrentUser.java          # "who is calling" (demo user until Phase 2)
+    │   ├── GlobalExceptionHandler.java
+    │   ├── NotFoundException.java
+    │   └── PageResponse.java
+    ├── config/SecurityConfig.java # temporary: API open without login
+    ├── category/                 # Category entity, repository, controller, response record
+    └── expense/
+        ├── Expense.java, ExpenseSource.java
+        ├── ExpenseRepository.java
+        ├── ExpenseService.java
+        ├── ExpenseController.java
+        └── dto/                  # ExpenseRequest, ExpenseResponse, CategoryTotal, MonthlySummary
+```
+
+Every request passes through the same layers, each with one job:
+
+```text
+HTTP request (JSON)
+  → ExpenseController   reads the request, runs @Valid checks, picks the status code
+  → ExpenseService      business rules: ownership, allowed category, one transaction
+  → ExpenseRepository   Spring Data builds the SQL
+  → Postgres
+  ← Expense entity → ExpenseResponse record → JSON
+```
+
+**Why it matters:** if a rule lives in the service, every caller gets it: the REST API now, the SMS import in Phase 4, tests always. Controllers stay thin, so the rules are written once.
+
+### Step 8 — Flyway migrations: V1 tables, V2 seed data
+
+Flyway runs every SQL file in `db/migration` once, in version order, and records each in a table called `flyway_schema_history`. On the next start it skips what already ran. File names must follow `V<number>__<description>.sql` (two underscores).
+
+```bash
+cd backend/src/main/resources/db/migration
+rm .gitkeep                      # the folder is no longer empty
+touch V1__init.sql V2__seed_defaults.sql
+```
+
+`V1__init.sql` (all three tables):
+
+```sql
+CREATE TABLE users (
+    id            BIGINT GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY,
+    email         VARCHAR(255) NOT NULL UNIQUE,
+    password_hash VARCHAR(100),          -- BCrypt (Phase 2); NULL = no password login
+    created_at    TIMESTAMPTZ  NOT NULL DEFAULT now()
+);
+
+CREATE TABLE categories (
+    id      BIGINT GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY,
+    user_id BIGINT REFERENCES users (id) ON DELETE CASCADE,  -- NULL = shared default
+    name    VARCHAR(50) NOT NULL,
+    icon    VARCHAR(10)
+);
+CREATE UNIQUE INDEX uq_categories_user_name ON categories (COALESCE(user_id, 0), lower(name));
+
+CREATE TABLE expenses (
+    id             BIGINT GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY,
+    user_id        BIGINT         NOT NULL REFERENCES users (id) ON DELETE CASCADE,
+    amount         NUMERIC(12, 2) NOT NULL CHECK (amount > 0),
+    currency       CHAR(3)        NOT NULL DEFAULT 'INR',
+    merchant       VARCHAR(200)   NOT NULL,
+    category_id    BIGINT         NOT NULL REFERENCES categories (id),
+    spent_on       DATE           NOT NULL,
+    source         VARCHAR(10)    NOT NULL DEFAULT 'MANUAL'
+                   CHECK (source IN ('MANUAL', 'SMS', 'RECEIPT')),
+    raw_text       TEXT,              -- original SMS / OCR text (Phase 4+)
+    ai_confidence  DOUBLE PRECISION,  -- 0..1 from the LLM (Phase 4+)
+    user_corrected BOOLEAN        NOT NULL DEFAULT FALSE,
+    created_at     TIMESTAMPTZ    NOT NULL DEFAULT now()
+);
+CREATE INDEX idx_expenses_user_spent_on ON expenses (user_id, spent_on DESC);
+```
+
+| Choice | Why |
+| --- | --- |
+| `GENERATED BY DEFAULT AS IDENTITY` | Postgres creates the id; the modern replacement for `SERIAL` |
+| `NUMERIC(12, 2)` + `CHECK (amount > 0)` | Exact money, up to 10 digits before the point; the database itself rejects bad data even if the code has a bug |
+| `REFERENCES ... ON DELETE CASCADE` | A foreign key: an expense cannot point to a user that does not exist; deleting a user deletes their expenses |
+| `password_hash` nullable | The demo user cannot log in; Keycloak users (Phase 2b) will not have a password here either |
+| Index on `(user_id, spent_on DESC)` | Nearly every query is "this user, this month, newest first"; the index makes that fast as data grows |
+| `raw_text`, `ai_confidence` | Unused until the AI phases, added now so V1 matches the data model |
+
+`V2__seed_defaults.sql` inserts 10 default categories (`user_id` NULL) and a demo user with id 1:
+
+```sql
+INSERT INTO categories (user_id, name, icon) VALUES
+    (NULL, 'Food & Dining', '🍔'), (NULL, 'Groceries', '🛒'), (NULL, 'Transport', '🚕'),
+    (NULL, 'Shopping', '🛍️'), (NULL, 'Bills & Utilities', '💡'), (NULL, 'Rent', '🏠'),
+    (NULL, 'Entertainment', '🎬'), (NULL, 'Health', '💊'), (NULL, 'Travel', '✈️'),
+    (NULL, 'Other', '📦');
+
+INSERT INTO users (id, email, password_hash) VALUES (1, 'demo@expenselens.local', NULL);
+-- We forced id 1, so move the id counter on; otherwise the next user also gets id 1 and fails.
+SELECT setval(pg_get_serial_sequence('users', 'id'), (SELECT MAX(id) FROM users));
+```
+
+Check what Flyway did:
+
+```bash
+docker exec -it expenselens-postgres psql -U expenselens -c "select version, description, success from flyway_schema_history;"
+docker exec -it expenselens-postgres psql -U expenselens -c "\dt"
+```
+
+**The golden rule:** never edit a migration that has already run anywhere. Flyway stores a checksum of each file and refuses to start if it changes. To change the schema, add `V3__...sql`.
+
+### Step 9 — JPA entities: Category and Expense
+
+An entity is a Java class that Hibernate maps to a table: one object = one row. Entities live in `category/Category.java` and `expense/Expense.java`. The key parts of `Expense`:
+
+```java
+@Entity
+@Table(name = "expenses")
+public class Expense {
+
+    @Id
+    @GeneratedValue(strategy = GenerationType.IDENTITY)   // Postgres generates the id
+    private Long id;
+
+    @Column(nullable = false, precision = 12, scale = 2)
+    private BigDecimal amount;                             // never double for money
+
+    @JdbcTypeCode(SqlTypes.CHAR)                           // column is CHAR(3), not VARCHAR
+    @Column(nullable = false, length = 3)
+    private String currency;
+
+    @ManyToOne(fetch = FetchType.LAZY, optional = false)   // many expenses → one category
+    @JoinColumn(name = "category_id")
+    private Category category;
+
+    @Enumerated(EnumType.STRING)                           // stores 'MANUAL', not 0
+    private ExpenseSource source;
+
+    protected Expense() { }                                // JPA needs a no-args constructor
+
+    public void update(BigDecimal amount, String currency, String merchant,
+                       Category category, LocalDate spentOn) {
+        this.amount = amount.setScale(2, RoundingMode.HALF_UP);   // always 2 decimals
+        ...
+    }
+
+    @PrePersist
+    void onCreate() { createdAt = Instant.now(); }         // runs just before INSERT
+}
+```
+
+| Annotation | What it does |
+| --- | --- |
+| `@Entity`, `@Table` | This class maps to the `expenses` table |
+| `@Id` + `@GeneratedValue(IDENTITY)` | Primary key, created by the database on insert |
+| `@ManyToOne(fetch = LAZY)` | A real `Category` object instead of a bare id; LAZY loads it only when used |
+| `@Enumerated(STRING)` | Saves the enum's name. The default saves its position (0, 1, 2), which breaks if you reorder the enum |
+| `@PrePersist` | A lifecycle hook that fills `createdAt` |
+
+There are no setters. Fields change only through the constructor and `update(...)`, so an expense can never be half-edited.
+
+**Bug caught on 6 Dec 2026:** the first start failed with *Schema validation: wrong column type encountered in column \[currency\]; found \[bpchar\], but expecting \[char(3) (Types#VARCHAR)\]*. Hibernate maps a `String` to `VARCHAR`, but the table says `CHAR(3)`. This is exactly what `ddl-auto: validate` is for: the mismatch was caught at startup, not in production. V1 had already run, so the fix went in the entity (`@JdbcTypeCode(SqlTypes.CHAR)`), not the migration.
+
+**A second small fix:** after an update, the API returned `500` instead of `500.00`, because the response is built from the Java value before Postgres stores it as `NUMERIC(12,2)`. `setScale(2, ...)` in `update()` makes Java match the database.
+
+### Step 10 — Repositories: Spring Data writes the SQL
+
+A repository is an interface. Spring Data creates the implementation at startup, and `JpaRepository` already gives `save`, `findById`, `delete` and paging.
+
+```java
+public interface ExpenseRepository extends JpaRepository<Expense, Long> {
+
+    // Derived query: Spring reads the method name and writes
+    // SELECT ... WHERE id = ? AND user_id = ?
+    @EntityGraph(attributePaths = "category")
+    Optional<Expense> findByIdAndUserId(Long id, Long userId);
+
+    @EntityGraph(attributePaths = "category")
+    Page<Expense> findByUserIdAndSpentOnBetween(Long userId, LocalDate from, LocalDate to, Pageable pageable);
+
+    // JPQL: queries entities and fields, not tables and columns
+    @Query("""
+            select new com.expenselens.expense.dto.CategoryTotal(c.id, c.name, sum(e.amount), count(e))
+            from Expense e join e.category c
+            where e.userId = :userId and e.spentOn between :from and :to
+            group by c.id, c.name
+            order by sum(e.amount) desc
+            """)
+    List<CategoryTotal> totalsByCategory(long userId, LocalDate from, LocalDate to);
+}
+```
+
+| Concept | Meaning |
+| --- | --- |
+| Derived query | `findBy` + field names + `And`/`Between`/`OrderBy`; no SQL written |
+| `Pageable` / `Page` | Asks for one page (e.g. 20 rows) and also returns the total count, for "page 1 of 5" |
+| `@EntityGraph("category")` | Loads each expense's category in the same query. Without it, listing 20 expenses runs 1 + 20 queries: the N+1 problem, a classic interview topic |
+| `select new ...CategoryTotal(...)` | Fills a record straight from the query, with no entity in between |
+| `userId` in every method | One user can never read another user's rows, even by guessing an id |
+
+`CategoryRepository.findVisibleTo(userId)` returns the defaults (`user_id IS NULL`) plus the user's own categories.
+
+### Step 11 — DTO records and Bean Validation
+
+A DTO (data transfer object) is the shape of the JSON going in or out. DTOs are Java `record`s: one line declares the fields, constructor, getters, `equals` and `toString`, and the values cannot change after creation.
+
+```java
+public record ExpenseRequest(
+        @NotNull @Positive @Digits(integer = 10, fraction = 2) BigDecimal amount,
+        @Pattern(regexp = "[A-Z]{3}", message = "must be a 3-letter currency code like INR") String currency,
+        @NotBlank @Size(max = 200) String merchant,
+        @NotNull Long categoryId,
+        @NotNull @PastOrPresent LocalDate spentOn) {
+
+    public String currencyOrDefault() { return currency == null ? "INR" : currency; }
+}
+
+public record ExpenseResponse(Long id, BigDecimal amount, String currency, String merchant,
+        Long categoryId, String categoryName, LocalDate spentOn, ExpenseSource source, Instant createdAt) {
+
+    public static ExpenseResponse from(Expense e) { ... }   // entity → DTO in one place
+}
+```
+
+| Rule | Rejects |
+| --- | --- |
+| `@Positive` | 0 and negative amounts |
+| `@Digits(integer = 10, fraction = 2)` | `12.345` (more than 2 decimals) and amounts too big for `NUMERIC(12,2)` |
+| `@NotBlank` | `""` and `"   "` |
+| `@PastOrPresent` | Dates in the future |
+| `@Pattern("[A-Z]{3}")` | `"rupees"`, `"inr"` |
+
+**Why DTOs and not the entity?** The entity has `userId`, `rawText` and `userCorrected`. Returning it would leak internal fields, and accepting it would let a client set `userId` to someone else's id ("mass assignment"). With records, the API shape and the table shape can change separately.
+
+The summary uses two more records: `CategoryTotal(categoryId, categoryName, total, count)` and `MonthlySummary(month, total, count, byCategory)`.
+
+### Step 12 — ExpenseService: transactions, ownership, CurrentUser
+
+The service holds the business rules. Every method checks who owns the data before touching it.
+
+```java
+@Service
+@Transactional                       // each public method = one DB transaction
+public class ExpenseService {
+
+    private final ExpenseRepository expenses;
+    private final CategoryRepository categories;
+    private final CurrentUser currentUser;
+
+    // Constructor injection: Spring passes the beans in; tests can pass mocks
+    public ExpenseService(ExpenseRepository expenses, CategoryRepository categories, CurrentUser currentUser) { ... }
+
+    public ExpenseResponse update(long id, ExpenseRequest req) {
+        Expense expense = owned(id);
+        expense.update(req.amount(), req.currencyOrDefault(), req.merchant().trim(),
+                usableCategory(req.categoryId(), currentUser.id()), req.spentOn());
+        return ExpenseResponse.from(expense);      // no save(): JPA writes the change at commit
+    }
+
+    @Transactional(readOnly = true)
+    public MonthlySummary summary(YearMonth month) { ... }
+
+    private Expense owned(long id) {                // exists AND belongs to me, else 404
+        return expenses.findByIdAndUserId(id, currentUser.id())
+                .orElseThrow(() -> new NotFoundException("Expense", id));
+    }
+}
+```
+
+| Concept | What to remember |
+| --- | --- |
+| `@Transactional` | If anything throws, every change in that method is rolled back |
+| `readOnly = true` | Tells Hibernate and Postgres nothing will be written, so they skip some work |
+| Dirty checking | A loaded entity is "managed": change a field and JPA writes an UPDATE at commit, with no `save()` |
+| 404, not 403, for other users' data | Answering 403 would confirm that expense id exists. 404 reveals nothing |
+| Constructor injection | Fields can be `final`; no `@Autowired` on fields; easy to unit test |
+
+`common/CurrentUser.java` answers "who is calling?". In Phase 1 it always returns the demo user (id 1). Services never hard-code the id, so Phase 2 changes only this class to read the id from the JWT.
+
+### Step 13 — Controllers, status codes and error handling
+
+The controller only translates HTTP to Java and back.
+
+```java
+@RestController
+@RequestMapping("/api/v1/expenses")
+public class ExpenseController {
+
+    @PostMapping
+    public ResponseEntity<ExpenseResponse> create(@Valid @RequestBody ExpenseRequest request) {
+        ExpenseResponse created = service.create(request);
+        return ResponseEntity.created(URI.create("/api/v1/expenses/" + created.id())).body(created);
+    }
+
+    @GetMapping
+    public PageResponse<ExpenseResponse> list(@RequestParam(required = false) YearMonth month,
+                                              @RequestParam(defaultValue = "0") int page,
+                                              @RequestParam(defaultValue = "20") int size) {
+        PageRequest pageable = PageRequest.of(Math.max(page, 0), Math.clamp(size, 1, 100),
+                Sort.by(Sort.Order.desc("spentOn"), Sort.Order.desc("id")));
+        return service.list(month, pageable);
+    }
+
+    @DeleteMapping("/{id}")
+    public ResponseEntity<Void> delete(@PathVariable long id) {
+        service.delete(id);
+        return ResponseEntity.noContent().build();   // 204
+    }
+}
+```
+
+| Detail | Why |
+| --- | --- |
+| `/api/v1/...` | The version in the URL lets a v2 API exist beside v1 without breaking old clients |
+| `@Valid @RequestBody` | Runs the record's validation rules before the method body |
+| `YearMonth month` | Spring converts `?month=2026-11` into a `YearMonth` itself |
+| `Math.clamp(size, 1, 100)` | A client asking for `size=1000000` gets 100: protects the database |
+| `PageResponse` | Our own JSON shape for pages. Returning Spring's `Page` leaks internal fields that can change between versions |
+
+`common/GlobalExceptionHandler.java` turns exceptions into JSON errors in the standard Problem Details format (RFC 9457) instead of stack traces:
+
+| Exception | Status | Example `detail` |
+| --- | --- | --- |
+| `NotFoundException` | 404 | `Expense 4 not found` |
+| `MethodArgumentNotValidException` (failed `@Valid`) | 400 | `Validation failed` + an `errors` map, one entry per bad field |
+| `MethodArgumentTypeMismatchException` | 400 | `Invalid value 'november' for parameter 'month'` |
+| `IllegalArgumentException` | 400 | `Unknown categoryId 999` |
+
+```java
+@RestControllerAdvice                       // applies to every controller
+public class GlobalExceptionHandler {
+
+    @ExceptionHandler(NotFoundException.class)
+    public ProblemDetail handleNotFound(NotFoundException ex) {
+        return ProblemDetail.forStatusAndDetail(HttpStatus.NOT_FOUND, ex.getMessage());
+    }
+    ...
+}
+```
+
+### Step 14 — Temporary SecurityConfig
+
+In Phase 0, Spring Security answered 401 to every request. `config/SecurityConfig.java` opens the API for now so CRUD can be built and tested before login exists.
+
+```java
+@Configuration
+public class SecurityConfig {
+
+    @Bean
+    SecurityFilterChain securityFilterChain(HttpSecurity http) throws Exception {
+        http
+            .csrf(csrf -> csrf.disable())          // stateless API, no session cookies
+            .sessionManagement(s -> s.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
+            .authorizeHttpRequests(auth -> auth
+                .requestMatchers("/actuator/health", "/actuator/info").permitAll()
+                .requestMatchers("/api/v1/**").permitAll()   // Phase 2: .authenticated()
+                .anyRequest().denyAll());
+        return http.build();
+    }
+}
+```
+
+- A `SecurityFilterChain` bean replaces Spring's default "lock everything" setup.
+- Rules are checked top to bottom; the first match wins. `denyAll()` at the end blocks any URL we did not plan for.
+- CSRF protection guards browser sessions that use cookies. A token-based API has no such session, so it is turned off.
+
+**Do not deploy the app in this state.** Phase 2 changes `permitAll()` on `/api/v1/**` to `authenticated()` and adds the JWT filter.
+
+### Step 15 — Tests with Testcontainers and MockMvc
+
+Tests run against a real Postgres that Testcontainers starts in Docker and throws away afterwards. They never touch your dev database. Three test dependencies were added to `pom.xml` (versions come from the Spring Boot parent; Testcontainers 2.0.5):
+
+```xml
+<dependency>
+  <groupId>org.springframework.boot</groupId>
+  <artifactId>spring-boot-testcontainers</artifactId>
+  <scope>test</scope>
+</dependency>
+<dependency>
+  <groupId>org.testcontainers</groupId>
+  <artifactId>testcontainers-junit-jupiter</artifactId>
+  <scope>test</scope>
+</dependency>
+<dependency>
+  <groupId>org.testcontainers</groupId>
+  <artifactId>testcontainers-postgresql</artifactId>
+  <scope>test</scope>
+</dependency>
+```
+
+`src/test/java/com/expenselens/TestcontainersConfiguration.java`:
+
+```java
+@TestConfiguration(proxyBeanMethods = false)
+public class TestcontainersConfiguration {
+
+    @Bean
+    @ServiceConnection            // points the app's datasource at this container automatically
+    PostgreSQLContainer postgres() {
+        return new PostgreSQLContainer(
+                DockerImageName.parse("pgvector/pgvector:pg16").asCompatibleSubstituteFor("postgres"));
+    }
+}
+```
+
+`src/test/java/com/expenselens/expense/ExpenseControllerTest.java` calls the real API through every layer:
+
+```java
+@SpringBootTest                   // starts the whole app
+@AutoConfigureMockMvc             // MockMvc = fake HTTP client, no real port
+@Import(TestcontainersConfiguration.class)
+@Transactional                    // each test is rolled back, so tests never share data
+class ExpenseControllerTest {
+
+    @Autowired MockMvc mvc;
+
+    @Test
+    void deleteThen404() throws Exception {
+        long id = create("100", "Zomato", FOOD, "2026-11-14");
+
+        mvc.perform(delete("/api/v1/expenses/{id}", id)).andExpect(status().isNoContent());
+        mvc.perform(get("/api/v1/expenses/{id}", id))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.detail").value("Expense " + id + " not found"));
+    }
+}
+```
+
+The 11 tests:
+
+| Test | Checks |
+| --- | --- |
+| `contextLoads` | App starts, Flyway migrates, Hibernate's schema check passes |
+| `createThenGet` | Saved values come back, currency defaults to INR |
+| `createReturns201WithLocation` | Status 201 and the `Location` header |
+| `invalidBodyReturns400WithEveryBadField` | All 4 bad fields reported at once |
+| `unknownCategoryReturns400` | Category 999 is rejected |
+| `updateReplacesFields` | PUT changes amount, merchant and category |
+| `deleteThen404` | Deleted expense is gone |
+| `listFiltersByMonthNewestFirst` | October row excluded, newest first |
+| `summaryTotalsByCategoryBiggestFirst` | Totals add up; December row excluded |
+| `badMonthReturns400` | `?month=november` gives 400, not 500 |
+| `categoriesListsTheTenDefaults` | 10 seeded categories |
+
+Run them (Docker must be running):
+
+```bash
+cd backend
+./mvnw test
+# Tests run: 11, Failures: 0, Errors: 0, Skipped: 0
+# BUILD SUCCESS
+```
+
+**Gotcha:** the class was first named `ExpenseControllerIT`, and `./mvnw test` silently skipped it. Maven's test runner (Surefire) only picks up names ending in `Test`, `Tests` or `TestCase`. `IT` classes need the Failsafe plugin, so the class was renamed.
+
+### Step 16 — Try the API yourself
+
+Start everything, then call each endpoint. The responses below are real output from 6 Dec 2026.
+
+```bash
+docker compose up -d
+cd backend && ./mvnw spring-boot:run
+```
+
+In a second terminal:
+
+```bash
+B=localhost:8080/api/v1
+
+# Categories (pick a categoryId from here)
+curl -s $B/categories
+# [{"id":5,"name":"Bills & Utilities","icon":"💡","isDefault":true}, {"id":1,"name":"Food & Dining",...}, ...]
+
+# Create
+curl -s -i -X POST $B/expenses -H 'Content-Type: application/json' \
+  -d '{"amount":450.50,"merchant":"Zomato","categoryId":1,"spentOn":"2026-11-14"}'
+# HTTP/1.1 201
+# Location: /api/v1/expenses/1
+# {"id":1,"amount":450.50,"currency":"INR","merchant":"Zomato","categoryId":1,
+#  "categoryName":"Food & Dining","spentOn":"2026-11-14","source":"MANUAL","createdAt":"2026-12-06T06:25:43Z"}
+
+# List one month, 2 per page
+curl -s "$B/expenses?month=2026-11&size=2"
+# {"content":[...2 expenses, newest first...],"page":0,"size":2,"totalElements":3,"totalPages":2}
+
+# Update (send every field)
+curl -s -X PUT $B/expenses/1 -H 'Content-Type: application/json' \
+  -d '{"amount":500,"merchant":"Zomato","categoryId":1,"spentOn":"2026-11-14"}'
+
+# Monthly summary
+curl -s "$B/expenses/summary?month=2026-11"
+# {"month":"2026-11","total":1799.99,"count":3,"byCategory":[
+#   {"categoryId":3,"categoryName":"Transport","total":1200.00,"count":1},
+#   {"categoryId":1,"categoryName":"Food & Dining","total":599.99,"count":2}]}
+
+# Delete, then get it again
+curl -s -o /dev/null -w "%{http_code}\n" -X DELETE $B/expenses/1      # 204
+curl -s $B/expenses/1
+# {"detail":"Expense 1 not found","status":404,"title":"Not Found"}
+
+# Validation errors
+curl -s -X POST $B/expenses -H 'Content-Type: application/json' \
+  -d '{"amount":-5,"merchant":"","categoryId":1,"spentOn":"2099-01-01","currency":"rupees"}'
+# {"detail":"Validation failed","status":400,"title":"Bad Request","errors":{
+#   "currency":"must be a 3-letter currency code like INR",
+#   "spentOn":"must be a date in the past or in the present",
+#   "amount":"must be greater than 0","merchant":"must not be blank"}}
+```
+
+Postman or IntelliJ's HTTP client work the same way: same URLs, header `Content-Type: application/json`, same bodies.
+
+**Phase 1 is complete:** 11 tests pass and the work is committed (`225c3d0`). Next is Phase 2: register and log in with JWT, then every endpoint requires a token.
 
 ## Testing and deployment
 
