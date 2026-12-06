@@ -1,0 +1,40 @@
+spring:
+  application:
+    name: expenselens
+
+  # Database: the Postgres container from docker-compose.yml.
+  # ${VAR:default} means "use the env variable if set, otherwise the dev default".
+  datasource:
+    url: ${DB_URL:jdbc:postgresql://localhost:5432/expenselens}
+    username: ${DB_USER:expenselens}
+    password: ${DB_PASSWORD:expenselens}
+
+  jpa:
+    # Flyway owns the schema; Hibernate only checks that entities match it.
+    hibernate:
+      ddl-auto: validate
+    open-in-view: false   # no lazy DB access from controllers/views
+    properties:
+      hibernate:
+        format_sql: true
+
+  flyway:
+    enabled: true
+    locations: classpath:db/migration
+
+  data:
+    redis:
+      host: ${REDIS_HOST:localhost}
+      port: ${REDIS_PORT:6380}
+
+server:
+  port: 8080
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info
+  endpoint:
+    health:
+      show-details: always

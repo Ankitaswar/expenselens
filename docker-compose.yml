@@ -1,0 +1,34 @@
+# Local infrastructure for ExpenseLens.
+# Start:  docker compose up -d      Stop: docker compose down
+# Ollama is NOT here in dev: it runs natively (brew) so it can use the Mac GPU.
+services:
+  postgres:
+    image: pgvector/pgvector:pg16      # Postgres 16 with the pgvector extension preinstalled
+    container_name: expenselens-postgres
+    environment:
+      POSTGRES_DB: expenselens
+      POSTGRES_USER: expenselens
+      POSTGRES_PASSWORD: expenselens   # dev-only password; real secrets come from env in deploy
+    ports:
+      - "5432:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data   # keeps data across restarts
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U expenselens -d expenselens"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  redis:
+    image: redis:7-alpine
+    container_name: expenselens-redis
+    ports:
+      - "6380:6379"   # host 6379 is taken by a local Redis, so expose on 6380
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+volumes:
+  pgdata:
