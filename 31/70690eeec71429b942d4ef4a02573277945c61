@@ -1,0 +1,47 @@
+.gitignore
+  s_748351dc0c74b0::t_effc3bd7c99e7b 1-13
+backend/.gitattributes
+  s_748351dc0c74b0::t_7b2dbcfe8b63a7 1-2
+backend/.gitignore
+  s_748351dc0c74b0::t_5f83ac4f4edd79 1-33
+backend/.mvn/wrapper/maven-wrapper.properties
+  s_748351dc0c74b0::t_ad90967e6fa450 1-3
+backend/mvnw
+  s_748351dc0c74b0::t_21acea07da3307 1-295
+backend/mvnw.cmd
+  s_748351dc0c74b0::t_3b737a9643f2fb 1-189
+backend/pom.xml
+  s_65d371daef5622::t_b9c52269c44aa4 1-108
+backend/src/main/java/com/expenselens/ExpenseLensApplication.java
+  s_748351dc0c74b0::t_5fee880da33ab4 1-13
+backend/src/test/java/com/expenselens/ExpenseLensApplicationTests.java
+  s_748351dc0c74b0::t_ee51be3e361425 1-13
+backend/src/main/resources/application.yml
+  s_748351dc0c74b0::t_33387dbbb3ae29 1-40
+docker-compose.yml
+  s_748351dc0c74b0::t_b2321cc6705f5d 1-34
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "3170690eeec71429b942d4ef4a02573277945c61",
+  "prompts": {},
+  "sessions": {
+    "s_65d371daef5622": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "4e44b33c-9552-45af-818b-c0c46df8836f",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "ankitaswar <ankit.aswar@spinny.com>"
+    },
+    "s_748351dc0c74b0": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "3c14a78e-d0f2-445f-9859-b05416cc2375",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "ankitaswar <ankit.aswar@spinny.com>"
+    }
+  }
+}
